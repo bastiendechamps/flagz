@@ -1,0 +1,23 @@
+[project]
+name = "flagz"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pillow>=11.0",
+]
+
+[project.optional-dependencies]
+ingest = [
+    "datasets>=3.0",
+]
+
+[project.scripts]
+flagz = "flagz:main"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"

@@ -1,0 +1,128 @@
+:root {
+  color-scheme: light dark;
+  --bg: #12141a;
+  --panel: #1b1e27;
+  --text: #f2f3f5;
+  --muted: #9aa0ac;
+  --accent: #5b8cff;
+  --good: #3ecf8e;
+  --bad: #e5534b;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+header {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1.5rem 1rem 0.5rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+  margin: 0;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid #2a2e3a;
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+}
+
+.streak {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.streak .best {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 0.5rem;
+  font-size: 0.85em;
+}
+
+main {
+  width: 100%;
+  max-width: 480px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.chart-wrap {
+  width: 260px;
+  height: 260px;
+}
+
+.choices {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.choices button {
+  padding: 0.8rem;
+  border-radius: 8px;
+  border: 1px solid #2a2e3a;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.choices button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.choices button:disabled {
+  cursor: default;
+}
+
+.choices button.correct {
+  border-color: var(--good);
+  background: color-mix(in srgb, var(--good) 20%, var(--panel));
+}
+
+.choices button.wrong {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 20%, var(--panel));
+}
+
+.feedback {
+  min-height: 1.2em;
+  font-weight: 600;
+}
+
+.feedback.correct {
+  color: var(--good);
+}
+
+.feedback.wrong {
+  color: var(--bad);
+}
