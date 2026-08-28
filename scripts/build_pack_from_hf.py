@@ -29,6 +29,17 @@ def slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+def rebuild_index(packs_root: Path) -> None:
+    """Regenerate the static pack listing the frontend fetches (no backend to serve it)."""
+    index = []
+    for manifest_path in sorted(packs_root.glob("*/manifest.json")):
+        manifest = json.loads(manifest_path.read_text())
+        index.append(
+            {"id": manifest["id"], "label": manifest["label"], "item_count": len(manifest["items"])}
+        )
+    (packs_root / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=2))
+
+
 def build(
     dataset: str,
     split: str,
@@ -71,6 +82,7 @@ def build(
 
     manifest = {"id": pack_id, "label": label, "items": items}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+    rebuild_index(out_dir.parent)
     print(f"built pack '{pack_id}': {len(items)} items -> {out_dir}")
 
 

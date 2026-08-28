@@ -16,8 +16,22 @@
           streak <span id="streak">0</span>
           <span class="best">best <span id="best-streak">0</span></span>
         </div>
+        <button id="settings-btn" aria-label="Settings" aria-expanded="false">&#9881;</button>
       </div>
     </header>
+
+    <div id="settings-panel" class="settings-panel hidden">
+      <fieldset id="theme-field">
+        <legend>Theme</legend>
+        <label><input type="radio" name="theme" value="dark" /> Dark</label>
+        <label><input type="radio" name="theme" value="light" /> Light</label>
+      </fieldset>
+      <fieldset id="mode-field">
+        <legend>Mode</legend>
+        <label><input type="radio" name="mode" value="choices" /> Choices</label>
+        <label><input type="radio" name="mode" value="text" /> Type the name</label>
+      </fieldset>
+    </div>
 
     <main>
       <div class="chart-wrap">
@@ -25,6 +39,8 @@
       </div>
       <div id="choices" class="choices"></div>
       <p id="feedback" class="feedback"></p>
+      <div id="reveal" class="reveal hidden"></div>
+      <button id="next-btn" class="next-btn hidden">Next round</button>
     </main>
 
     <script src="/app.js"></script>
