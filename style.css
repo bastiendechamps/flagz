@@ -293,6 +293,28 @@ footer {
   padding: 1rem 0 1.5rem;
   font-size: 0.8rem;
   color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+footer p {
+  margin: 0;
+}
+
+.coffee {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+
+.coffee:hover {
+  border-color: #ffdd00;
 }
 
 footer a {
