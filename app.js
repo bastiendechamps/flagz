@@ -1,339 +1,309 @@
-// Everything runs client-side: packs are static data (manifest.json + images),
-// fetched directly, with round selection and grading done here in JS. No
-// backend — this is what lets flagz deploy as a free static site anywhere
-// (a HF Static Space included), not just behind a paid Docker host.
+// flagz: guess the country from a pie chart of its flag's colors.
+// Fully static: flags.json is built offline by scripts/build_flags.py.
 
-const PALETTE_BUCKETS = [
-  [0, 0, 0],
-  [255, 255, 255],
-  [128, 128, 128],
-  [206, 17, 38],
-  [255, 140, 0],
-  [252, 209, 22],
-  [0, 122, 61],
-  [0, 82, 180],
-  [0, 174, 239],
-  [102, 45, 145],
-  [232, 62, 140],
-  [101, 67, 33],
-];
-
-const DUPLICATE_DISTANCE_EPSILON = 0.05;
-const NEIGHBORHOOD_SIZE_FACTOR = 4;
-const MIN_NEIGHBORHOOD_SIZE = 12;
+const MAX_SLICES = 7;
 const NUM_CHOICES = 4;
 
-function hexToRgb(hex) {
-  const h = hex.replace("#", "");
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
-}
+// Coarse color buckets, used only to find distractors with a similar palette.
+const BUCKETS = [
+  [0, 0, 0], [255, 255, 255], [128, 128, 128], [206, 17, 38], [255, 140, 0], [252, 209, 22],
+  [0, 122, 61], [0, 82, 180], [0, 174, 239], [102, 45, 145], [232, 62, 140], [101, 67, 33],
+];
+const SAME_PALETTE_EPSILON = 0.05; // closer than this: indistinguishable pies (e.g. Ireland / Côte d'Ivoire)
+const SHORTLIST = 12; // distractors are drawn from the N most similar flags
 
-function sqDist(a, b) {
-  return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
-}
+const STRINGS = {
+  en: {
+    title: "flagz — guess the flag from its colors",
+    intro: "Each slice is one of the flag's colors, sized by how much of the flag it covers.",
+    streak: "streak",
+    best: "best",
+    language: "Language",
+    pie: "Flag colors",
+    correct: "Correct!",
+    wrong: (name) => `Nope — it was ${name}.`,
+    next: "Next flag",
+    flagOf: (name) => `Flag of ${name}`,
+    credits: 'Flags from <a href="https://flagcdn.com">flagcdn</a> (Wikimedia Commons).',
+  },
+  fr: {
+    title: "flagz — devine le drapeau à partir de ses couleurs",
+    intro: "Chaque part est une couleur du drapeau, proportionnelle à la surface qu'elle occupe.",
+    streak: "série",
+    best: "record",
+    language: "Langue",
+    pie: "Couleurs du drapeau",
+    correct: "Bravo !",
+    wrong: (name) => `Raté — c'était ${name}.`,
+    next: "Drapeau suivant",
+    flagOf: (name) => `Drapeau : ${name}`,
+    credits: 'Drapeaux : <a href="https://flagcdn.com">flagcdn</a> (Wikimedia Commons).',
+  },
+};
 
-function nearestBucket(rgb) {
-  let best = 0;
-  let bestDist = Infinity;
-  PALETTE_BUCKETS.forEach((bucket, i) => {
-    const d = sqDist(rgb, bucket);
-    if (d < bestDist) {
-      bestDist = d;
-      best = i;
-    }
-  });
-  return best;
-}
+const $ = (id) => document.getElementById(id);
+const els = {
+  pie: $("pie"), answer: $("answer"), feedback: $("feedback"), next: $("next"),
+  streak: $("streak"), best: $("best"), langBtn: $("lang-btn"), langMenu: $("lang-menu"),
+  tip: $("tip"),
+};
 
-function colorHistogram(colors) {
-  const histogram = new Array(PALETTE_BUCKETS.length).fill(0);
-  for (const c of colors) histogram[nearestBucket(hexToRgb(c.hex))] += c.ratio;
-  return histogram;
-}
-
-function histogramDistance(a, b) {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += (a[i] - b[i]) ** 2;
-  return Math.sqrt(sum);
-}
-
-function normalizeAnswer(value) {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-}
-
-function sampleWithoutReplacement(arr, n) {
-  const copy = arr.slice();
-  const out = [];
-  for (let i = 0; i < n && copy.length > 0; i++) {
-    const idx = Math.floor(Math.random() * copy.length);
-    out.push(copy.splice(idx, 1)[0]);
-  }
-  return out;
-}
-
-function pickDistractors(items, answer, needed, histograms) {
-  const answerHist = histograms.get(answer.id);
-  const scored = items
-    .filter((item) => item.id !== answer.id)
-    .map((item) => [histogramDistance(answerHist, histograms.get(item.id)), item]);
-
-  const distinct = scored.filter(([dist]) => dist > DUPLICATE_DISTANCE_EPSILON);
-  const pool = distinct.length >= needed ? distinct : scored;
-  pool.sort((a, b) => a[0] - b[0]);
-
-  const shortlistSize = Math.min(pool.length, Math.max(needed * NEIGHBORHOOD_SIZE_FACTOR, MIN_NEIGHBORHOOD_SIZE));
-  return sampleWithoutReplacement(pool.slice(0, shortlistSize), needed).map(([, item]) => item);
+function initialLang() {
+  const saved = localStorage.getItem("flagz.lang");
+  if (saved in STRINGS) return saved;
+  return navigator.language?.toLowerCase().startsWith("fr") ? "fr" : "en";
 }
 
 const state = {
-  packId: null,
-  pack: null,
-  histograms: null,
+  flags: [],
+  hist: new Map(),
   round: null,
-  theme: localStorage.getItem("flagz.theme") || "dark",
-  mode: localStorage.getItem("flagz.mode") || "choices",
-  streak: Number(sessionStorage.getItem("flagz.streak") || 0),
-  best: Number(sessionStorage.getItem("flagz.best") || 0),
+  lang: initialLang(),
+  streak: 0,
+  best: Number(localStorage.getItem("flagz.best") || 0),
+  recent: [],
 };
 
-const els = {
-  packSelect: document.getElementById("pack-select"),
-  streak: document.getElementById("streak"),
-  best: document.getElementById("best-streak"),
-  choices: document.getElementById("choices"),
-  feedback: document.getElementById("feedback"),
-  reveal: document.getElementById("reveal"),
-  nextBtn: document.getElementById("next-btn"),
-  settingsBtn: document.getElementById("settings-btn"),
-  settingsPanel: document.getElementById("settings-panel"),
+const t = (key, ...args) => {
+  const s = STRINGS[state.lang][key];
+  return typeof s === "function" ? s(...args) : s;
 };
+const nameOf = (flag) => flag.names[state.lang];
 
-let chart;
+// ---------- helpers ----------
 
-function imageUrl(image) {
-  return `/data/packs/${state.packId}/images/${image}`;
+const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+function histogram(colors) {
+  const h = new Array(BUCKETS.length).fill(0);
+  for (const { hex, ratio } of colors) {
+    const rgb = hexToRgb(hex);
+    let best = 0, bestD = Infinity;
+    BUCKETS.forEach((b, i) => {
+      const d = (rgb[0] - b[0]) ** 2 + (rgb[1] - b[1]) ** 2 + (rgb[2] - b[2]) ** 2;
+      if (d < bestD) [best, bestD] = [i, d];
+    });
+    h[best] += ratio;
+  }
+  return h;
 }
 
-function applyTheme() {
-  document.documentElement.dataset.theme = state.theme;
-  document.querySelector(`#theme-field input[value="${state.theme}"]`).checked = true;
+const histDistance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
 
-function applyModeRadio() {
-  document.querySelector(`#mode-field input[value="${state.mode}"]`).checked = true;
+const flagUrl = (flag) => `flags/${flag.id}.png`;
+
+// ---------- game ----------
+
+function pickAnswer() {
+  const pool = state.flags.filter((f) => !state.recent.includes(f.id));
+  const answer = pool[Math.floor(Math.random() * pool.length)];
+  state.recent = [answer.id, ...state.recent].slice(0, Math.floor(state.flags.length / 2));
+  return answer;
 }
 
-function persistScore() {
-  sessionStorage.setItem("flagz.streak", String(state.streak));
-  sessionStorage.setItem("flagz.best", String(state.best));
+function pickDistractors(answer, n) {
+  const ref = state.hist.get(answer.id);
+  const scored = state.flags
+    .filter((f) => f.id !== answer.id)
+    .map((f) => [histDistance(ref, state.hist.get(f.id)), f])
+    .filter(([d]) => d > SAME_PALETTE_EPSILON)
+    .sort((a, b) => a[0] - b[0]);
+  return shuffle(scored.slice(0, SHORTLIST)).slice(0, n).map(([, f]) => f);
+}
+
+function nextRound() {
+  hideTip();
+  const answer = pickAnswer();
+  const choices = shuffle([answer, ...pickDistractors(answer, NUM_CHOICES - 1)]);
+  state.round = { answer, choices, done: false, correct: null, pickedId: null };
+  drawPie(answer.colors);
+  renderRound();
+}
+
+// Renders the current round from state (also used when the language changes).
+function renderRound() {
+  const { answer, choices, done, correct, pickedId } = state.round;
+  els.feedback.textContent = done ? (correct ? t("correct") : t("wrong", nameOf(answer))) : "";
+  els.feedback.className = `feedback ${done ? (correct ? "good" : "bad") : ""}`;
+  els.next.hidden = !done;
+
+  if (done) {
+    els.answer.replaceChildren(
+      ...choices.map((f) => flagCard(f, f.id === answer.id ? "good" : f.id === pickedId ? "bad" : "")),
+    );
+  } else {
+    els.answer.replaceChildren(...choices.map(choiceButton));
+  }
+}
+
+function drawPie(colors) {
+  const slices = colors.slice(0, MAX_SLICES);
+  const total = slices.reduce((s, c) => s + c.ratio, 0);
+  const ns = "http://www.w3.org/2000/svg";
+  els.pie.replaceChildren();
+
+  let angle = -Math.PI / 2;
+  for (const { hex, ratio } of slices) {
+    const frac = ratio / total;
+    let el;
+    if (frac > 0.9999) {
+      el = document.createElementNS(ns, "circle");
+      el.setAttribute("r", "1");
+    } else {
+      const end = angle + frac * 2 * Math.PI;
+      const large = frac > 0.5 ? 1 : 0;
+      el = document.createElementNS(ns, "path");
+      el.setAttribute(
+        "d",
+        `M0 0L${Math.cos(angle)} ${Math.sin(angle)}A1 1 0 ${large} 1 ${Math.cos(end)} ${Math.sin(end)}Z`,
+      );
+      angle = end;
+    }
+    el.setAttribute("fill", hex);
+    el.classList.add("slice");
+    el.dataset.pct = `${(frac * 100).toFixed(1)}%`;
+    els.pie.append(el);
+  }
+  const ring = document.createElementNS(ns, "circle");
+  ring.setAttribute("r", "1");
+  ring.classList.add("ring");
+  els.pie.append(ring);
+}
+
+function choiceButton(flag, i) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "card";
+  btn.innerHTML = `<kbd>${i + 1}</kbd><span></span>`;
+  btn.querySelector("span").textContent = nameOf(flag);
+  btn.addEventListener("click", () => guess(flag.id));
+  return btn;
+}
+
+function flagCard(flag, cls) {
+  const card = document.createElement("div");
+  card.className = `card ${cls}`;
+  const img = document.createElement("img");
+  img.src = flagUrl(flag);
+  img.alt = t("flagOf", nameOf(flag));
+  const name = document.createElement("span");
+  name.textContent = nameOf(flag);
+  card.append(img, name);
+  return card;
+}
+
+function guess(pickedId) {
+  if (state.round.done) return;
+  const correct = pickedId === state.round.answer.id;
+  Object.assign(state.round, { done: true, correct, pickedId });
+
+  state.streak = correct ? state.streak + 1 : 0;
+  if (state.streak > state.best) {
+    state.best = state.streak;
+    localStorage.setItem("flagz.best", String(state.best));
+  }
+  updateScore();
+  renderRound();
+  els.next.focus();
+}
+
+function updateScore() {
   els.streak.textContent = state.streak;
   els.best.textContent = state.best;
 }
 
-async function loadPacks() {
-  const res = await fetch("/data/packs/index.json");
-  const packs = await res.json();
-  els.packSelect.innerHTML = packs
-    .map((p) => `<option value="${p.id}">${p.label} (${p.item_count})</option>`)
-    .join("");
-  if (packs[0]) await selectPack(packs[0].id);
+// Instant percentage tooltip (the native <title> tooltip waits ~1s).
+function showTip(e) {
+  const slice = e.target.closest(".slice");
+  if (!slice) return hideTip();
+  els.tip.textContent = slice.dataset.pct;
+  els.tip.style.left = `${e.clientX}px`;
+  els.tip.style.top = `${e.clientY}px`;
+  els.tip.hidden = false;
+}
+const hideTip = () => (els.tip.hidden = true);
+els.pie.addEventListener("pointermove", showTip);
+els.pie.addEventListener("pointerdown", showTip); // touch
+els.pie.addEventListener("pointerleave", hideTip);
+
+// ---------- language ----------
+
+function applyLang() {
+  document.documentElement.lang = state.lang;
+  document.title = t("title");
+  document.querySelectorAll("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  document.querySelectorAll("[data-i18n-html]").forEach((el) => (el.innerHTML = t(el.dataset.i18nHtml)));
+  document.querySelectorAll("[data-i18n-label]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nLabel)));
+
+  const current = els.langMenu.querySelector(`[data-lang="${state.lang}"]`);
+  els.langMenu.querySelectorAll("[data-lang]").forEach((o) => o.setAttribute("aria-selected", String(o === current)));
+  els.langBtn.querySelector("img").src = current.querySelector("img").src;
+  if (state.round) renderRound();
 }
 
-async function selectPack(packId) {
-  state.packId = packId;
-  const res = await fetch(`/data/packs/${packId}/manifest.json`);
-  state.pack = await res.json();
-  state.histograms = new Map(state.pack.items.map((item) => [item.id, colorHistogram(item.colors)]));
-  persistScore();
+function setLangMenu(open) {
+  els.langMenu.hidden = !open;
+  els.langBtn.setAttribute("aria-expanded", String(open));
+  if (open) els.langMenu.querySelector('[aria-selected="true"]').focus();
+}
+
+els.langBtn.addEventListener("click", () => setLangMenu(els.langMenu.hidden));
+
+els.langMenu.querySelectorAll("[data-lang]").forEach((o) =>
+  o.addEventListener("click", () => {
+    state.lang = o.dataset.lang;
+    localStorage.setItem("flagz.lang", state.lang);
+    setLangMenu(false);
+    els.langBtn.focus();
+    applyLang();
+  }),
+);
+
+document.addEventListener("click", (e) => {
+  if (!els.langMenu.hidden && !e.target.closest(".lang")) setLangMenu(false);
+});
+
+// ---------- keyboard ----------
+
+els.next.addEventListener("click", nextRound);
+
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!els.langMenu.hidden) {
+    const items = [...els.langMenu.querySelectorAll("[data-lang]")];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") {
+      setLangMenu(false);
+      els.langBtn.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+    }
+    return;
+  }
+  if (state.round?.done && e.key === "Enter" && document.activeElement !== els.next) {
+    nextRound();
+  } else if (!state.round?.done && /^[1-4]$/.test(e.key)) {
+    els.answer.querySelectorAll("button")[Number(e.key) - 1]?.click();
+  }
+});
+
+async function init() {
+  updateScore();
+  const res = await fetch("flags.json");
+  state.flags = await res.json();
+  for (const f of state.flags) state.hist.set(f.id, histogram(f.colors));
+  applyLang();
   nextRound();
 }
 
-function nextRound() {
-  els.feedback.textContent = "";
-  els.feedback.className = "feedback";
-  els.reveal.innerHTML = "";
-  els.reveal.classList.add("hidden");
-  els.nextBtn.classList.add("hidden");
-
-  const items = state.pack.items;
-  const answer = items[Math.floor(Math.random() * items.length)];
-
-  if (state.mode === "text") {
-    state.round = { answer };
-    renderChart(answer.colors);
-    renderTextInput();
-  } else {
-    const distractors = pickDistractors(items, answer, NUM_CHOICES - 1, state.histograms);
-    const choices = [...distractors, answer].sort(() => Math.random() - 0.5);
-    state.round = { answer, choices };
-    renderChart(answer.colors);
-    renderChoices(choices);
-  }
-}
-
-function renderChart(colors) {
-  const data = {
-    labels: colors.map((c) => c.hex),
-    datasets: [
-      {
-        data: colors.map((c) => c.ratio),
-        backgroundColor: colors.map((c) => c.hex),
-        borderColor: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
-        borderWidth: 2,
-      },
-    ],
-  };
-  if (chart) {
-    chart.data = data;
-    chart.update();
-  } else {
-    chart = new Chart(document.getElementById("pie"), {
-      type: "pie",
-      data,
-      options: {
-        aspectRatio: 1,
-        plugins: { legend: { display: false }, tooltip: { enabled: false } },
-      },
-    });
-  }
-}
-
-function renderChoices(choices) {
-  els.choices.innerHTML = "";
-  els.choices.className = "choices";
-  for (const choice of choices) {
-    const card = document.createElement("button");
-    card.className = "choice-card";
-    card.dataset.itemId = choice.id;
-
-    const label = document.createElement("span");
-    label.textContent = choice.name;
-
-    card.append(label);
-    card.addEventListener("click", () => submitGuess(choice.id, null));
-    els.choices.appendChild(card);
-  }
-}
-
-function renderTextInput() {
-  els.choices.innerHTML = "";
-  els.choices.className = "text-guess";
-
-  const input = document.createElement("input");
-  input.type = "text";
-  input.placeholder = "Country name...";
-  input.autocomplete = "off";
-  input.autofocus = true;
-
-  const btn = document.createElement("button");
-  btn.textContent = "Guess";
-
-  const submit = () => {
-    if (!input.value.trim()) return;
-    submitGuess(null, input.value.trim());
-  };
-  btn.addEventListener("click", submit);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") submit();
-  });
-
-  els.choices.appendChild(input);
-  els.choices.appendChild(btn);
-  input.focus();
-}
-
-function revealCard(item, { isCorrect, isWrong }) {
-  const card = document.createElement("div");
-  card.className = "reveal-card";
-  if (isCorrect) card.classList.add("correct");
-  else if (isWrong) card.classList.add("wrong");
-
-  const img = document.createElement("img");
-  img.src = imageUrl(item.image);
-  img.alt = item.name;
-
-  const label = document.createElement("span");
-  label.textContent = item.name;
-
-  card.append(img, label);
-  return card;
-}
-
-function revealChoiceCards(correctId, pickedId) {
-  for (const card of els.choices.querySelectorAll(".choice-card")) {
-    const choice = state.round.choices.find((c) => c.id === card.dataset.itemId);
-
-    const img = document.createElement("img");
-    img.src = imageUrl(choice.image);
-    img.alt = choice.name;
-    card.prepend(img);
-
-    if (choice.id === correctId) card.classList.add("correct");
-    else if (choice.id === pickedId) card.classList.add("wrong");
-  }
-}
-
-function submitGuess(pickedId, textValue) {
-  for (const el of els.choices.querySelectorAll("button, input")) el.disabled = true;
-
-  const answer = state.round.answer;
-  const correct =
-    pickedId !== null ? pickedId === answer.id : normalizeAnswer(textValue) === normalizeAnswer(answer.name);
-
-  if (correct) {
-    state.streak += 1;
-    els.feedback.textContent = "Correct !";
-    els.feedback.className = "feedback correct";
-  } else {
-    state.streak = 0;
-    els.feedback.textContent = `Raté — c'était ${answer.name}`;
-    els.feedback.className = "feedback wrong";
-  }
-
-  state.best = Math.max(state.best, state.streak);
-  persistScore();
-
-  if (pickedId !== null) {
-    revealChoiceCards(answer.id, pickedId);
-  } else {
-    els.reveal.innerHTML = "";
-    els.reveal.appendChild(revealCard(answer, { isCorrect: correct, isWrong: !correct }));
-    els.reveal.classList.remove("hidden");
-  }
-  els.nextBtn.classList.remove("hidden");
-}
-
-els.packSelect.addEventListener("change", (e) => selectPack(e.target.value));
-
-els.nextBtn.addEventListener("click", nextRound);
-
-els.settingsBtn.addEventListener("click", () => {
-  const isHidden = els.settingsPanel.classList.toggle("hidden");
-  els.settingsBtn.setAttribute("aria-expanded", String(!isHidden));
-});
-
-document.querySelectorAll('#theme-field input[name="theme"]').forEach((radio) => {
-  radio.addEventListener("change", (e) => {
-    state.theme = e.target.value;
-    localStorage.setItem("flagz.theme", state.theme);
-    applyTheme();
-    if (chart) renderChart(state.round.answer.colors);
-  });
-});
-
-document.querySelectorAll('#mode-field input[name="mode"]').forEach((radio) => {
-  radio.addEventListener("change", (e) => {
-    state.mode = e.target.value;
-    localStorage.setItem("flagz.mode", state.mode);
-    nextRound();
-  });
-});
-
-applyTheme();
-applyModeRadio();
-persistScore();
-loadPacks();
+init();

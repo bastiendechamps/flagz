@@ -1,48 +1,45 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>flagz</title>
-    <link rel="stylesheet" href="/style.css" />
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <title>flagz — guess the flag from its colors</title>
+    <meta name="description" content="A pie chart shows a flag's colors and their exact proportions. Which country is it?" />
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <header>
       <h1>flagz</h1>
-      <div class="controls">
-        <select id="pack-select"></select>
-        <div class="streak">
-          streak <span id="streak">0</span>
-          <span class="best">best <span id="best-streak">0</span></span>
-        </div>
-        <button id="settings-btn" aria-label="Settings" aria-expanded="false">&#9881;</button>
+      <div class="score" aria-live="polite">
+        <span><span data-i18n="streak">streak</span> <strong id="streak">0</strong></span>
+        <span class="best"><span data-i18n="best">best</span> <strong id="best">0</strong></span>
+      </div>
+      <div class="lang">
+        <button id="lang-btn" type="button" aria-haspopup="listbox" aria-expanded="false" data-i18n-label="language" aria-label="Language">
+          <img src="flags/gb.png" alt="" /><span class="caret" aria-hidden="true">▾</span>
+        </button>
+        <ul id="lang-menu" role="listbox" data-i18n-label="language" aria-label="Language" hidden>
+          <li><button type="button" role="option" data-lang="en"><img src="flags/gb.png" alt="" />English</button></li>
+          <li><button type="button" role="option" data-lang="fr"><img src="flags/fr.png" alt="" />Français</button></li>
+        </ul>
       </div>
     </header>
 
-    <div id="settings-panel" class="settings-panel hidden">
-      <fieldset id="theme-field">
-        <legend>Theme</legend>
-        <label><input type="radio" name="theme" value="dark" /> Dark</label>
-        <label><input type="radio" name="theme" value="light" /> Light</label>
-      </fieldset>
-      <fieldset id="mode-field">
-        <legend>Mode</legend>
-        <label><input type="radio" name="mode" value="choices" /> Choices</label>
-        <label><input type="radio" name="mode" value="text" /> Type the name</label>
-      </fieldset>
-    </div>
+    <p class="intro" data-i18n="intro">Each slice is one of the flag's colors, sized by how much of the flag it covers.</p>
 
     <main>
-      <div class="chart-wrap">
-        <canvas id="pie"></canvas>
-      </div>
-      <div id="choices" class="choices"></div>
-      <p id="feedback" class="feedback"></p>
-      <div id="reveal" class="reveal hidden"></div>
-      <button id="next-btn" class="next-btn hidden">Next round</button>
+      <svg id="pie" class="pie" viewBox="-1.05 -1.05 2.1 2.1" role="img" data-i18n-label="pie" aria-label="Flag colors"></svg>
+      <div id="tip" class="tip" hidden></div>
+      <div id="answer" class="choices"></div>
+      <p id="feedback" class="feedback" aria-live="polite"></p>
+      <button id="next" class="next" type="button" hidden><span data-i18n="next">Next flag</span> <kbd>↵</kbd></button>
     </main>
 
-    <script src="/app.js"></script>
+    <footer data-i18n-html="credits">
+      Flags from <a href="https://flagcdn.com">flagcdn</a> (Wikimedia Commons).
+    </footer>
+
+    <script src="app.js"></script>
   </body>
 </html>
