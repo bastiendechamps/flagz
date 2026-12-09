@@ -53,6 +53,9 @@ uv run scripts/build_flags.py
 
 ## Deploy to GitHub Pages
 
+`.github/workflows/pages.yml` publishes the site on every push to `main`
+(only the site files; `scripts/` stays out). One-time setup: in the GitHub
+repo, **Settings → Pages → Source: GitHub Actions**.
+
 All paths are relative, so the site works from a project subpath
-(`https://<user>.github.io/flagz/`). In the repo: **Settings → Pages → Deploy
-from a branch → `main` / `(root)`**.
+(`https://<user>.github.io/flagz/`).
